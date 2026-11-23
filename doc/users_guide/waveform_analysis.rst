@@ -246,6 +246,7 @@ The method can be configured using the following ratdb parameters:
 ``upsampling_factor``             Dictionary upsampling factor for sub-sample timing resolution.
 ``max_iterations``                Maximum iterative thresholding iterations.
 ``nnls_tolerance``                NNLS convergence tolerance.
+``noise_rms``                     Per-sample noise RMS normalizing the ``chi2ndf`` figure of merit, in mV.
 ``width_from_pmtpulse``           If true, take the template shape per PMT from ``PMTPULSE``, scaled by the channel's ``pulse_width_scale``. Must be a boolean.
 ``refine_times``                  If true, move surviving components to nearby times when that lowers the residual. Must be a boolean.
 ``weight_threshold``              Minimum weight for component significance.
@@ -262,7 +263,7 @@ The method can be configured using the following ratdb parameters:
 MinuitFit
 `````````
 
-Refines the photoelectrons reconstructed by another waveform analyzer, such as RAVEN, with a Minuit2 (Migrad) chi-square fit to the waveform. The seed analyzer must run before MinuitFit in the macro. Seed PEs whose fit ranges overlap are grouped into clusters and each cluster is fit independently. Every PE time may move within a window around its seed time and every PE charge is free, while a template width scale and, optionally, a baseline offset are shared by the PEs of a cluster. The fit never adds or removes PEs. When an analyzer splits one hit into several PEs at the same time, those PEs start the fit spread apart, since PEs that start together see identical gradients and never separate. The single PE template matches RAVEN's, taken per PMT from ``PMTPULSE`` and scaled by the channel's ``pulse_width_scale`` calibration. When a fit fails, or a cluster has too many PEs or too few samples to fit, its seed PEs are written unchanged with ``fit_valid`` set to 0.
+Refines the photoelectrons reconstructed by another waveform analyzer, such as RAVEN, with a Minuit2 (Migrad) chi-square fit to the waveform. The seed analyzer must run before MinuitFit in the macro. Seed PEs whose fit ranges overlap are grouped into clusters and each cluster is fit independently. Every PE time may move within a window around its seed time, cut off at the ends of the waveform, and every PE charge is free, while a template width scale and, optionally, a baseline offset are shared by the PEs of a cluster. The fit never adds PEs, and removes those it fits to less than ``min_charge``. When an analyzer splits one hit into several PEs at the same time, those PEs see identical gradients and never separate unless ``duplicate_spread`` starts them apart. The single PE template matches RAVEN's, taken per PMT from ``PMTPULSE`` and scaled by the channel's ``pulse_width_scale`` calibration. When a fit fails, or a cluster has too many PEs or too few samples to fit, its seed PEs are written unchanged with ``fit_valid`` set to 0.
 
 The method can be configured using the following ratdb parameters:
 
@@ -279,6 +280,7 @@ The method can be configured using the following ratdb parameters:
 ``time_window``                   Each PE time may move this far from its seed time, in ns.
 ``duplicate_spread``              Spacing (ns) of the starting times of PEs that share a seed time.
 ``charge_max_factor``             Each PE charge is limited to [0, charge_max_factor * seed charge].
+``min_charge``                    PEs fit to less than this charge (pC) are removed. 0 keeps every PE.
 ``fit_window_pre``                Samples within this far (ns) before a PE's time window are fit.
 ``fit_window_post``               Samples within this far (ns) after a PE's time window are fit.
 ``max_cluster_pes``               Clusters with more PEs than this are written with their seed values, unfit.
@@ -292,7 +294,7 @@ The method can be configured using the following ratdb parameters:
 ``minuit_max_calls``              Maximum chi-square evaluations per cluster.
 ================================  ===================
 
-Each PE carries the figures of merit ``chi2ndf``, ``edm``, ``fit_status`` (the Minuit status, or -1 when the cluster was not fit), ``fit_valid``, ``cluster_npe``, ``time_error``, ``charge_error``, ``time_shift`` (fitted minus seed time), ``width_scale``, ``pe_spread`` (the PE arrival-time spread in ns that the fitted width implies: its excess in quadrature over the RMS of the single-PE widths ``PMTPULSE`` draws from; Gaussian template only), ``baseline`` and ``at_limit`` (1 when the time stopped at its window edge).
+Each PE carries the figures of merit ``chi2ndf``, ``edm``, ``fit_status`` (the Minuit status, or -1 when the cluster was not fit), ``fit_valid``, ``cluster_npe``, ``time_error``, ``charge_error``, ``time_shift`` (fitted minus seed time), ``width_scale``, ``pe_spread`` (the PE arrival-time spread in ns that the fitted width implies: its excess in quadrature over the RMS of the single-PE widths ``PMTPULSE`` draws from; Gaussian template only), ``baseline``, ``at_limit`` (1 when the time stopped at its window edge) and ``width_at_limit`` (1 when the width scale of the cluster stopped at either of its limits).
 
 -------------------------
 

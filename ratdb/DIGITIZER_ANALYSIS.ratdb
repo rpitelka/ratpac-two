@@ -175,6 +175,8 @@
 // Algorithm parameters  
 "max_iterations": 50, // Maximum number of rsNNLS iterations
 "nnls_tolerance": 1e-10, // NNLS convergence tolerance
+// Per-sample noise RMS normalizing the chi2ndf figure of merit, in mV. Matches the DIGITIZER noise_amplitude.
+"noise_rms": 0.40,
 
 // Take the template shape per PMT from PMTPULSE, the table the waveform generator samples,
 // scaled by the channel's pulse_width_scale. Models PMTPULSE cannot describe with the
@@ -239,10 +241,12 @@
 // Each PE time may move this far from its seed time, in ns.
 "time_window": 2.0,
 // PEs sharing a seed time start this far apart, in ns, centered on the seed time.
-// PEs starting at the same time see identical gradients and never separate.
-"duplicate_spread": 1.0,
+// At 0 they start together, see identical gradients and never separate.
+"duplicate_spread": 0.0,
 // Each PE charge is limited to [0, charge_max_factor * seed charge].
 "charge_max_factor": 5.0,
+// PEs fit to less than this charge, in pC, are removed. 0 keeps every PE.
+"min_charge": 0.0,
 
 // Samples within this far before and after a PE's time window are fit, in ns.
 // PEs whose fit ranges overlap are fit together as one cluster.

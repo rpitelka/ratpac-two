@@ -74,16 +74,11 @@ void WaveformAnalysisMinuitFit::Configure(const std::string& config_name) {
     // Template type configuration
     template_type = fDigit->GetI("template_type");  // 0=lognormal, 1=gaussian
 
-    // Single photoelectron waveform parameters
-    if (template_type == 0) {                             // lognormal
-      lognormal_scale = fDigit->GetD("lognormal_scale");  // LogNormal 'm' parameter
-      lognormal_shape = fDigit->GetD("lognormal_shape");  // LogNormal 'sigma' parameter
-    } else if (template_type == 1) {                      // gaussian
-      gaussian_width = fDigit->GetD("gaussian_width");    // Gaussian 'sigma' parameter
-    } else {
-      RAT::Log::Die("WaveformAnalysisMinuitFit: Invalid template_type " + std::to_string(template_type) +
-                    ". Must be 0 (lognormal) or 1 (gaussian).");
-    }
+    // Single photoelectron waveform parameters. Both templates' are read, since template_type
+    // can be switched afterwards.
+    lognormal_scale = fDigit->GetD("lognormal_scale");  // LogNormal 'm' parameter
+    lognormal_shape = fDigit->GetD("lognormal_shape");  // LogNormal 'sigma' parameter
+    gaussian_width = fDigit->GetD("gaussian_width");    // Gaussian 'sigma' parameter
     width_from_pmtpulse = fDigit->GetZ("width_from_pmtpulse");
 
     // Fit configuration
@@ -91,9 +86,10 @@ void WaveformAnalysisMinuitFit::Configure(const std::string& config_name) {
     time_window = fDigit->GetD("time_window");
     duplicate_spread = fDigit->GetD("duplicate_spread");
     charge_max_factor = fDigit->GetD("charge_max_factor");
+    min_charge = fDigit->GetD("min_charge");
     fit_window_pre = fDigit->GetD("fit_window_pre");
     fit_window_post = fDigit->GetD("fit_window_post");
-    max_cluster_pes = fDigit->GetI("max_cluster_pes");
+    SetMaxClusterPEs(fDigit->GetI("max_cluster_pes"));
 
     float_width = fDigit->GetZ("float_width");
     width_scale_min = fDigit->GetD("width_scale_min");
@@ -110,18 +106,7 @@ void WaveformAnalysisMinuitFit::Configure(const std::string& config_name) {
     RAT::Log::Die("WaveformAnalysisMinuitFit: Unable to find analysis parameters.");
   }
 
-  if (noise_rms <= 0.0) {
-    RAT::Log::Die("WaveformAnalysisMinuitFit: noise_rms must be positive.");
-  }
-  if (time_window <= 0.0) {
-    RAT::Log::Die("WaveformAnalysisMinuitFit: time_window must be positive.");
-  }
-  // Every fit starts from a width scale of 1, so the limits must contain it.
-  if (float_width && !(0.0 < width_scale_min && width_scale_min <= 1.0 && 1.0 <= width_scale_max)) {
-    RAT::Log::Die(
-        "WaveformAnalysisMinuitFit: Width scale limits must satisfy 0 < width_scale_min <= 1 <= "
-        "width_scale_max.");
-  }
+  CheckConfig();
 
   fModelShapeCache.clear();
 
@@ -130,6 +115,53 @@ void WaveformAnalysisMinuitFit::Configure(const std::string& config_name) {
     RAT::Log::Die("WaveformAnalysisMinuitFit: Unable to create the Minuit2 minimizer.");
   }
   ConfigureMinimizer();
+}
+
+void WaveformAnalysisMinuitFit::CheckConfig() const {
+  if (template_type != 0 && template_type != 1) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: Invalid template_type " + std::to_string(template_type) +
+                  ". Must be 0 (lognormal) or 1 (gaussian).");
+  }
+  if (noise_rms <= 0.0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: noise_rms must be positive.");
+  }
+  if (time_window <= 0.0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: time_window must be positive.");
+  }
+  if (duplicate_spread < 0.0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: duplicate_spread must not be negative.");
+  }
+  if (charge_max_factor <= 0.0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: charge_max_factor must be positive.");
+  }
+  if (min_charge < 0.0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: min_charge must not be negative.");
+  }
+  if (fit_window_pre < 0.0 || fit_window_post < 0.0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: fit_window_pre and fit_window_post must not be negative.");
+  }
+  // Every fit starts from a width scale of 1, so the limits must contain it.
+  if (float_width && !(0.0 < width_scale_min && width_scale_min <= 1.0 && 1.0 <= width_scale_max)) {
+    RAT::Log::Die(
+        "WaveformAnalysisMinuitFit: Width scale limits must satisfy 0 < width_scale_min <= 1 <= "
+        "width_scale_max.");
+  }
+  if (float_baseline && baseline_limit <= 0.0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: baseline_limit must be positive.");
+  }
+  if (minuit_strategy < 0 || minuit_strategy > 2) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: minuit_strategy must be 0, 1 or 2.");
+  }
+  if (minuit_tolerance <= 0.0 || minuit_max_calls <= 0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: minuit_tolerance and minuit_max_calls must be positive.");
+  }
+}
+
+void WaveformAnalysisMinuitFit::SetMaxClusterPEs(int value) {
+  if (value < 0) {
+    RAT::Log::Die("WaveformAnalysisMinuitFit: max_cluster_pes must not be negative.");
+  }
+  max_cluster_pes = static_cast<size_t>(value);
 }
 
 void WaveformAnalysisMinuitFit::ConfigureMinimizer() {
@@ -168,6 +200,8 @@ void WaveformAnalysisMinuitFit::SetD(std::string param, double value) {
     duplicate_spread = value;
   } else if (param == "charge_max_factor") {
     charge_max_factor = value;
+  } else if (param == "min_charge") {
+    min_charge = value;
   } else if (param == "fit_window_pre") {
     fit_window_pre = value;
   } else if (param == "fit_window_post") {
@@ -184,20 +218,17 @@ void WaveformAnalysisMinuitFit::SetD(std::string param, double value) {
   } else {
     WaveformAnalyzerBase::SetD(param, value);
   }
+  CheckConfig();
 }
 
 void WaveformAnalysisMinuitFit::SetI(std::string param, int value) {
   if (param == "template_type") {
     template_type = value;
-    if (template_type != 0 && template_type != 1) {
-      RAT::Log::Die("WaveformAnalysisMinuitFit: Invalid template_type " + std::to_string(value) +
-                    ". Must be 0 (lognormal) or 1 (gaussian).");
-    }
     fModelShapeCache.clear();
   } else if (param == "width_from_pmtpulse") {
     width_from_pmtpulse = (value != 0);
   } else if (param == "max_cluster_pes") {
-    max_cluster_pes = static_cast<size_t>(value);
+    SetMaxClusterPEs(value);
   } else if (param == "float_width") {
     float_width = (value != 0);
   } else if (param == "float_baseline") {
@@ -211,6 +242,7 @@ void WaveformAnalysisMinuitFit::SetI(std::string param, int value) {
   } else {
     WaveformAnalyzerBase::SetI(param, value);
   }
+  CheckConfig();
 }
 
 WaveformAnalysisMinuitFit::TemplateShape WaveformAnalysisMinuitFit::ConfiguredShape() const {
@@ -300,42 +332,81 @@ WaveformAnalysisMinuitFit::TemplateShape WaveformAnalysisMinuitFit::ShapeForPMT(
 
 // The same unit-area pulse RAVEN builds its dictionary from: TMath::LogNormal(lag, sigma, -m, m)
 // or TMath::Gaus(lag, 0, sigma, kTRUE), with the lognormal sigma taken from fFitShape.
-double WaveformAnalysisMinuitFit::Template(double lag, double scale, double& dlag, double& dscale) const {
+double WaveformAnalysisMinuitFit::Template(double lag, double scale) const {
+  if (template_type == 0) {  // lognormal
+    const double sigma = fFitShape.first;
+    const double u = lag + scale;
+    if (u <= 0.0) {
+      return 0.0;
+    }
+    const double l = std::log(u / scale);
+    return std::exp(-l * l / (2.0 * sigma * sigma)) / (u * sigma * std::sqrt(2.0 * TMath::Pi()));
+  }
+
+  // gaussian
+  const double z = lag / scale;
+  return std::exp(-z * z / 2.0) / (scale * std::sqrt(2.0 * TMath::Pi()));
+}
+
+void WaveformAnalysisMinuitFit::TemplateDerivatives(double lag, double scale, double value, double& dlag,
+                                                    double& dscale) const {
   if (template_type == 0) {  // lognormal
     const double sigma = fFitShape.first;
     const double u = lag + scale;
     if (u <= 0.0) {
       dlag = 0.0;
       dscale = 0.0;
-      return 0.0;
+      return;
     }
     const double l = std::log(u / scale);
-    const double value = std::exp(-l * l / (2.0 * sigma * sigma)) / (u * sigma * std::sqrt(2.0 * TMath::Pi()));
     dlag = -value * (1.0 + l / (sigma * sigma)) / u;
     dscale = -value * (1.0 / u + l / (sigma * sigma) * (1.0 / u - 1.0 / scale));
-    return value;
+    return;
   }
 
   // gaussian
   const double z = lag / scale;
-  const double value = std::exp(-z * z / 2.0) / (scale * std::sqrt(2.0 * TMath::Pi()));
   dlag = -value * z / scale;
   dscale = value * (z * z - 1.0) / scale;
-  return value;
+}
+
+// The templates depend on the PE times and the width scale only, and the minimizer asks for the
+// chi-square and its gradient at the same point, and steps the charges and the baseline with the
+// times held, so the values of the last point are kept.
+void WaveformAnalysisMinuitFit::EvaluateTemplates(const double* x) {
+  bool cached = (fFitValuesAt.size() == fFitNPE + 1) && (fFitValuesAt[fFitNPE] == x[kWidthScale]);
+  for (size_t k = 0; cached && k < fFitNPE; ++k) {
+    cached = (fFitValuesAt[k] == x[kFirstPE + 2 * k]);
+  }
+  if (cached) {
+    return;
+  }
+
+  fFitValuesAt.resize(fFitNPE + 1);
+  for (size_t k = 0; k < fFitNPE; ++k) {
+    fFitValuesAt[k] = x[kFirstPE + 2 * k];
+  }
+  fFitValuesAt[fFitNPE] = x[kWidthScale];
+
+  const double scale = x[kWidthScale] * fFitShape.second;
+  fFitValues.resize(fFitTimes.size() * fFitNPE);
+  for (size_t i = 0; i < fFitTimes.size(); ++i) {
+    for (size_t k = 0; k < fFitNPE; ++k) {
+      fFitValues[i * fFitNPE + k] = Template(fFitTimes[i] - fFitValuesAt[k], scale);
+    }
+  }
 }
 
 // The model is a baseline minus a negative-going template per PE, scaled from charge (pC) to
 // voltage (mV) by the termination resistance.
 double WaveformAnalysisMinuitFit::Chi2(const double* x) {
-  const double scale = x[kWidthScale] * fFitShape.second;
-  double dlag, dscale;
+  EvaluateTemplates(x);
   double chi2 = 0.0;
   for (size_t i = 0; i < fFitTimes.size(); ++i) {
     double model = x[kBaseline];
     for (size_t k = 0; k < fFitNPE; ++k) {
-      const double time = x[kFirstPE + 2 * k];
       const double charge = x[kFirstPE + 2 * k + 1];
-      model -= charge * fTermOhms * Template(fFitTimes[i] - time, scale, dlag, dscale);
+      model -= charge * fTermOhms * fFitValues[i * fFitNPE + k];
     }
     const double residual = fFitVolts[i] - model;
     chi2 += residual * residual;
@@ -344,14 +415,15 @@ double WaveformAnalysisMinuitFit::Chi2(const double* x) {
 }
 
 void WaveformAnalysisMinuitFit::Chi2Gradient(const double* x, double* grad) {
+  EvaluateTemplates(x);
   const double scale = x[kWidthScale] * fFitShape.second;
   std::fill(grad, grad + kFirstPE + 2 * fFitNPE, 0.0);
 
-  std::vector<double> value(fFitNPE), dlag(fFitNPE), dscale(fFitNPE);
+  double dlag, dscale;
   for (size_t i = 0; i < fFitTimes.size(); ++i) {
+    const double* value = &fFitValues[i * fFitNPE];
     double model = x[kBaseline];
     for (size_t k = 0; k < fFitNPE; ++k) {
-      value[k] = Template(fFitTimes[i] - x[kFirstPE + 2 * k], scale, dlag[k], dscale[k]);
       model -= x[kFirstPE + 2 * k + 1] * fTermOhms * value[k];
     }
     // d(chi2)/dp = -2 r dm/dp / noise^2 for residual r = v - m
@@ -359,10 +431,11 @@ void WaveformAnalysisMinuitFit::Chi2Gradient(const double* x, double* grad) {
     grad[kBaseline] += c;
     for (size_t k = 0; k < fFitNPE; ++k) {
       const double charge = x[kFirstPE + 2 * k + 1];
+      TemplateDerivatives(fFitTimes[i] - x[kFirstPE + 2 * k], scale, value[k], dlag, dscale);
       // The lag falls as the PE time rises, so dm/dtime = +charge * R * dT/dlag.
-      grad[kFirstPE + 2 * k] += c * charge * fTermOhms * dlag[k];
+      grad[kFirstPE + 2 * k] += c * charge * fTermOhms * dlag;
       grad[kFirstPE + 2 * k + 1] -= c * fTermOhms * value[k];
-      grad[kWidthScale] -= c * charge * fTermOhms * dscale[k] * fFitShape.second;
+      grad[kWidthScale] -= c * charge * fTermOhms * dscale * fFitShape.second;
     }
   }
 }
@@ -390,8 +463,8 @@ std::vector<WaveformAnalysisMinuitFit::SeedPE> WaveformAnalysisMinuitFit::ReadSe
   const double time_offset = seed->getTimeOffset();
 
   // The seed is sorted in time, so repeated times are adjacent. They come from an analyzer
-  // splitting one hit into integer PEs, and would see identical gradients if they started
-  // together, so spread them around the shared time.
+  // splitting one hit into integer PEs, and see identical gradients if they start together, so
+  // they only separate when duplicate_spread starts them apart around the shared time.
   size_t i = 0;
   while (i < seed_times.size()) {
     size_t j = i + 1;
@@ -402,7 +475,7 @@ std::vector<WaveformAnalysisMinuitFit::SeedPE> WaveformAnalysisMinuitFit::ReadSe
       for (size_t k = 0; k < n; ++k) {
         const double spread = (static_cast<double>(k) - (n - 1) / 2.0) * duplicate_spread;
         const double start_time = std::clamp(seed_time + spread, seed_time - time_window, seed_time + time_window);
-        pes.push_back({seed_time, start_time, seed_charges[i + k] / gain_calibration});
+        pes.push_back({seed_time, start_time, seed_charges[i + k] * gain_calibration});
       }
     }
     i = j;
@@ -434,6 +507,12 @@ void WaveformAnalysisMinuitFit::FitCluster(const Cluster& cluster, const std::ve
                                            const TemplateShape& shape, double width_mean_square,
                                            DS::WaveformAnalysisResult* fit_result, double gain_calibration) {
   const size_t npe = cluster.pes.size();
+  // Each PE time is confined to its window, cut off at the ends of the trace.
+  const double trace_end = (voltWfm.size() - 1) * fTimeStep;
+  auto timeLimits = [&](const SeedPE& pe) {
+    return std::make_pair(std::clamp(pe.seed_time - time_window, 0.0, trace_end),
+                          std::clamp(pe.seed_time + time_window, 0.0, trace_end));
+  };
   const int nsamples = cluster.last_sample - cluster.first_sample + 1;
   const int nfree = 2 * npe + (float_width ? 1 : 0) + (float_baseline ? 1 : 0);
   if (npe > max_cluster_pes || nsamples <= nfree) {
@@ -449,6 +528,7 @@ void WaveformAnalysisMinuitFit::FitCluster(const Cluster& cluster, const std::ve
   }
   fFitShape = shape;
   fFitNPE = npe;
+  fFitValuesAt.clear();
 
   const unsigned int npar = kFirstPE + 2 * npe;
   ROOT::Math::GradFunctor chi2(this, &WaveformAnalysisMinuitFit::Chi2, &WaveformAnalysisMinuitFit::Chi2Gradient, npar);
@@ -468,8 +548,15 @@ void WaveformAnalysisMinuitFit::FitCluster(const Cluster& cluster, const std::ve
   for (size_t k = 0; k < npe; ++k) {
     const SeedPE& pe = cluster.pes[k];
     const std::string id = std::to_string(k);
-    fMinimizer->SetLimitedVariable(kFirstPE + 2 * k, "time_" + id, pe.start_time, 0.1 * time_window,
-                                   pe.seed_time - time_window, pe.seed_time + time_window);
+    const std::pair<double, double> limits = timeLimits(pe);
+    if (limits.first < limits.second) {
+      fMinimizer->SetLimitedVariable(kFirstPE + 2 * k, "time_" + id,
+                                     std::clamp(pe.start_time, limits.first, limits.second), 0.1 * time_window,
+                                     limits.first, limits.second);
+    } else {
+      // A seed outside the trace by more than its window has nowhere to move.
+      fMinimizer->SetFixedVariable(kFirstPE + 2 * k, "time_" + id, limits.first);
+    }
     // A seed with no positive charge gives no scale for an upper limit.
     if (pe.charge > 0.0) {
       fMinimizer->SetLimitedVariable(kFirstPE + 2 * k + 1, "charge_" + id, pe.charge, 0.1 * pe.charge, 0.0,
@@ -498,14 +585,24 @@ void WaveformAnalysisMinuitFit::FitCluster(const Cluster& cluster, const std::ve
   const double pe_spread = (template_type == 0)
                                ? WaveformUtil::INVALID
                                : std::sqrt(std::max(fitted_width * fitted_width - width_mean_square, 0.0));
-  // A time this close to its window edge was stopped by the limit, not by the waveform.
+  // A time or width scale this close to the edge of its range was stopped by the limit, not by
+  // the waveform.
   const double limit_tolerance = 1e-3 * time_window;
+  const double width_tolerance = 1e-3 * (width_scale_max - width_scale_min);
+  const bool width_at_limit = float_width && (x[kWidthScale] - width_scale_min < width_tolerance ||
+                                              width_scale_max - x[kWidthScale] < width_tolerance);
   for (size_t k = 0; k < npe; ++k) {
     const SeedPE& pe = cluster.pes[k];
     const double time = x[kFirstPE + 2 * k];
-    const double charge = x[kFirstPE + 2 * k + 1];
-    const bool at_limit = std::abs(std::abs(time - pe.seed_time) - time_window) < limit_tolerance;
-    fit_result->AddPE(time, charge * gain_calibration,
+    // The fit works in the charge the channel measured; a calibrated single PE is the same on every channel.
+    const double charge = x[kFirstPE + 2 * k + 1] / gain_calibration;
+    // The fit left nothing of this PE: the seed analyzer found more PEs than the waveform holds.
+    if (charge < min_charge) {
+      continue;
+    }
+    const std::pair<double, double> limits = timeLimits(pe);
+    const bool at_limit = time - limits.first < limit_tolerance || limits.second - time < limit_tolerance;
+    fit_result->AddPE(time, charge,
                       {
                           {"chi2ndf", chi2ndf},
                           {"fit_valid", 1.0},
@@ -513,12 +610,13 @@ void WaveformAnalysisMinuitFit::FitCluster(const Cluster& cluster, const std::ve
                           {"edm", edm},
                           {"cluster_npe", static_cast<double>(npe)},
                           {"time_error", errors[kFirstPE + 2 * k]},
-                          {"charge_error", errors[kFirstPE + 2 * k + 1] * gain_calibration},
+                          {"charge_error", errors[kFirstPE + 2 * k + 1] / gain_calibration},
                           {"time_shift", time - pe.seed_time},
                           {"width_scale", x[kWidthScale]},
                           {"pe_spread", pe_spread},
                           {"baseline", x[kBaseline]},
                           {"at_limit", at_limit ? 1.0 : 0.0},
+                          {"width_at_limit", width_at_limit ? 1.0 : 0.0},
                       });
   }
 }
@@ -528,7 +626,7 @@ void WaveformAnalysisMinuitFit::FitCluster(const Cluster& cluster, const std::ve
 void WaveformAnalysisMinuitFit::EmitSeed(const Cluster& cluster, DS::WaveformAnalysisResult* fit_result,
                                          double gain_calibration, int fit_status) {
   for (const SeedPE& pe : cluster.pes) {
-    fit_result->AddPE(pe.seed_time, pe.charge * gain_calibration,
+    fit_result->AddPE(pe.seed_time, pe.charge / gain_calibration,
                       {
                           {"chi2ndf", WaveformUtil::INVALID},
                           {"fit_valid", 0.0},
@@ -542,6 +640,7 @@ void WaveformAnalysisMinuitFit::EmitSeed(const Cluster& cluster, DS::WaveformAna
                           {"pe_spread", WaveformUtil::INVALID},
                           {"baseline", WaveformUtil::INVALID},
                           {"at_limit", 0.0},
+                          {"width_at_limit", 0.0},
                       });
   }
 }
@@ -555,7 +654,7 @@ void WaveformAnalysisMinuitFit::DoAnalysis(DS::DigitPMT* digitpmt, const std::ve
   DS::WaveformAnalysisResult* fit_result = digitpmt->GetOrCreateWaveformAnalysisResult(GetAnalyzerName());
 
   const int pmtid = digitpmt->GetID();
-  // Per-PMT gain calibration, applied the same way as the seed analyzers so charges stay comparable
+  // Per-PMT gain calibration: the seed charges are calibrated, the waveform is not
   double gain_calibration = DS::RunStore::GetCurrentRun()->GetChannelStatus()->GetChargeScaleByPMTID(pmtid);
 
   std::vector<SeedPE> pes = ReadSeed(digitpmt, gain_calibration);

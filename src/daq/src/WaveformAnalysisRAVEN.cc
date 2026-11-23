@@ -88,6 +88,7 @@ void WaveformAnalysisRAVEN::Configure(const std::string& config_name) {
     weight_threshold = fDigit->GetD("weight_threshold");  // Component significance threshold
     upsample_factor = fDigit->GetI("upsampling_factor");  // Dictionary upsampling factor
     epsilon = fDigit->GetD("nnls_tolerance");             // NNLS convergence tolerance
+    noise_rms = fDigit->GetD("noise_rms");                // Per-sample noise RMS (mV) normalizing chi2ndf
 
     // NPE estimation configuration
     npe_estimate = fDigit->GetZ("npe_estimate");
@@ -103,6 +104,9 @@ void WaveformAnalysisRAVEN::Configure(const std::string& config_name) {
     if (upsample_factor <= 0) {
       RAT::Log::Die("WaveformAnalysisRAVEN: Invalid upsampling_factor " + std::to_string(upsample_factor) +
                     ". Must be positive.");
+    }
+    if (noise_rms <= 0.0) {
+      RAT::Log::Die("WaveformAnalysisRAVEN: noise_rms must be positive.");
     }
 
     // Initialize dictionary flags
@@ -136,6 +140,11 @@ void WaveformAnalysisRAVEN::SetD(std::string param, double value) {
     voltage_threshold = value;
   } else if (param == "nnls_tolerance") {
     epsilon = value;
+  } else if (param == "noise_rms") {
+    if (value <= 0.0) {
+      RAT::Log::Die("WaveformAnalysisRAVEN: noise_rms must be positive.");
+    }
+    noise_rms = value;
   } else if (param == "npe_estimate_charge_width") {
     npe_estimate_charge_width = value;
   } else if (param == "weight_merge_window") {
@@ -580,7 +589,7 @@ TVectorD WaveformAnalysisRAVEN::Thresholded_rsNNLS(const TMatrixD& W_region, con
     if (h_full(j) > 0.0) active_components++;
   }
   int dof = std::max(1, D - active_components);
-  chi2ndf_out = chi2_sum / dof;
+  chi2ndf_out = chi2_sum / (noise_rms * noise_rms * dof);
   iterations_out = local_iterations_ran;
 
   return h_full;

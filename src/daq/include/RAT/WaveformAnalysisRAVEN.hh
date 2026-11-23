@@ -103,6 +103,7 @@ class WaveformAnalysisRAVEN : public WaveformAnalyzerBase {
   std::map<std::string, TemplateShape> fModelShapeCache;  ///< PMTPULSE shape per PMT model, before per-channel scaling
   int profile_offset;                                     ///< Index of zero lag in a template profile
   double epsilon;                                         ///< NNLS convergence tolerance
+  double noise_rms;                                       ///< Per-sample noise RMS (mV) normalizing chi2ndf
   size_t max_iterations;                                  ///< Maximum iterations for iterative thresholding
   int upsample_factor;                                    ///< Dictionary upsampling factor for sub-sample resolution
 

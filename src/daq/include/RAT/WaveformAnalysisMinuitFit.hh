@@ -12,7 +12,7 @@
 /// MinuitFit starts from the photoelectrons reconstructed by a seed analyzer (e.g. RAVEN),
 /// which must run before it in the macro, and fits them to the waveform with Minuit2:
 /// 1. Reads the seed PE times and charges. Repeated times, from an analyzer splitting a hit
-///    into integer PEs, are spread apart so the fit can resolve them
+///    into integer PEs, stay together unless duplicate_spread starts them apart
 /// 2. Groups PEs whose fit windows overlap into clusters, each fit independently
 /// 3. Minimizes the chi-square of each cluster over the PE times, each confined to a window
 ///    around its seed time, the PE charges, a template width scale shared by the cluster and,
@@ -20,7 +20,7 @@
 /// 4. Emits the fitted PEs, or the seed PEs with fit_valid = 0 when the fit fails or the
 ///    cluster has too many PEs to fit
 ///
-/// The PE count is fixed by the seed; the fit moves PEs but never adds or removes them.
+/// The fit moves PEs but never adds any. A PE fit to less than min_charge is removed.
 ///
 /// The SPE template matches RAVEN's: the shape comes per PMT from PMTPULSE, the table the
 /// waveform generator samples, scaled by the per-channel pulse_width_scale calibration.
@@ -114,6 +114,7 @@ class WaveformAnalysisMinuitFit : public WaveformAnalyzerBase {
   double time_window;        ///< Each PE time is limited to its seed time +/- this window (ns)
   double duplicate_spread;   ///< Spacing (ns) of the starting times of PEs sharing a seed time
   double charge_max_factor;  ///< Each PE charge is limited to [0, charge_max_factor * seed charge]
+  double min_charge;         ///< PEs fit to less than this charge (pC) are removed
   double fit_window_pre;     ///< Samples fit before a PE's time window (ns)
   double fit_window_post;    ///< Samples fit after a PE's time window (ns)
   size_t max_cluster_pes;    ///< Clusters with more PEs than this are emitted unfit
@@ -132,10 +133,12 @@ class WaveformAnalysisMinuitFit : public WaveformAnalyzerBase {
   int minuit_max_calls;     ///< Maximum chi-square evaluations per cluster
 
   // State of the cluster being fit, read by Chi2() and Chi2Gradient()
-  std::vector<double> fFitTimes;  ///< Sample times (ns)
-  std::vector<double> fFitVolts;  ///< Sample voltages (mV)
-  TemplateShape fFitShape;        ///< Template shape before the fitted width scale
-  size_t fFitNPE;                 ///< Number of PEs in the cluster
+  std::vector<double> fFitTimes;     ///< Sample times (ns)
+  std::vector<double> fFitVolts;     ///< Sample voltages (mV)
+  TemplateShape fFitShape;           ///< Template shape before the fitted width scale
+  size_t fFitNPE;                    ///< Number of PEs in the cluster
+  std::vector<double> fFitValues;    ///< Template of each PE at each sample, at the point last evaluated
+  std::vector<double> fFitValuesAt;  ///< PE times and width scale fFitValues was evaluated at
 
   void DoAnalysis(DS::DigitPMT *digitpmt, const std::vector<UShort_t> &digitWfm) override;
 
@@ -152,9 +155,14 @@ class WaveformAnalysisMinuitFit : public WaveformAnalyzerBase {
   /// table has no usable entry for it.
   TemplateShape ShapeForModel(const std::string &model_name);
 
-  /// Unit-charge SPE template at a lag from the PE time, in 1/ns, and its derivatives with
-  /// respect to the lag and to the template scale
-  double Template(double lag, double scale, double &dlag, double &dscale) const;
+  /// Unit-charge SPE template at a lag from the PE time, in 1/ns
+  double Template(double lag, double scale) const;
+
+  /// Derivatives of the template with respect to the lag and to the template scale, given its value
+  void TemplateDerivatives(double lag, double scale, double value, double &dlag, double &dscale) const;
+
+  /// Fill fFitValues for parameters x, unless it already holds them
+  void EvaluateTemplates(const double *x);
 
   /// Read the seed PEs of one channel, sorted by time
   std::vector<SeedPE> ReadSeed(DS::DigitPMT *digitpmt, double gain_calibration);
@@ -172,6 +180,12 @@ class WaveformAnalysisMinuitFit : public WaveformAnalyzerBase {
 
   /// Apply the minimizer configuration to fMinimizer
   void ConfigureMinimizer();
+
+  /// Die unless the configuration is one the fit can run with
+  void CheckConfig() const;
+
+  /// Set max_cluster_pes, which must not be negative
+  void SetMaxClusterPEs(int value);
 };
 
 }  // namespace RAT
