@@ -25,41 +25,50 @@ void WaveformAnalysisNPEEstimation::Configure(const std::string& config_name) {
     spe_charge = fDigit->GetD("spe_charge");
     spe_charge_width = fDigit->GetD("spe_charge_width");
     spe_charge_from_pmtcharge = fDigit->GetZ("spe_charge_from_pmtcharge");
-    max_pes = fDigit->GetI("max_pes");
+    SetMaxPEs(fDigit->GetI("max_pes"));
     pe_time_spread = fDigit->GetD("pe_time_spread");
     pe_time_spread_fom = fDigit->GetS("pe_time_spread_fom");
     spread_fom_missing_warned = false;
   } catch (DBNotFoundError) {
     RAT::Log::Die("WaveformAnalysisNPEEstimation: Unable to find analysis parameters.");
   }
-  if (pe_time_spread < 0.0) {
-    RAT::Log::Die("WaveformAnalysisNPEEstimation: pe_time_spread must not be negative.");
-  }
   fModelSPECache.clear();
-  CheckNames();
+  CheckConfig();
 }
 
-void WaveformAnalysisNPEEstimation::CheckNames() const {
+void WaveformAnalysisNPEEstimation::CheckConfig() const {
   if (seed_analyzer == output_name) {
     RAT::Log::Die("WaveformAnalysisNPEEstimation: output_name \"" + output_name +
                   "\" must differ from seed_analyzer, or the seed would be overwritten while it is read.");
   }
+  if (spe_charge <= 0.0 || spe_charge_width <= 0.0) {
+    RAT::Log::Die("WaveformAnalysisNPEEstimation: spe_charge and spe_charge_width must be positive.");
+  }
+  if (pe_time_spread < 0.0) {
+    RAT::Log::Die("WaveformAnalysisNPEEstimation: pe_time_spread must not be negative.");
+  }
+}
+
+void WaveformAnalysisNPEEstimation::SetMaxPEs(int value) {
+  if (value < 1) {
+    RAT::Log::Die("WaveformAnalysisNPEEstimation: max_pes must be at least 1.");
+  }
+  max_pes = static_cast<size_t>(value);
 }
 
 void WaveformAnalysisNPEEstimation::SetS(std::string param, std::string value) {
   if (param == "seed_analyzer") {
     seed_analyzer = value;
     seed_missing_warned = false;
-    CheckNames();
   } else if (param == "output_name") {
     output_name = value;
-    CheckNames();
   } else if (param == "pe_time_spread_fom") {
     pe_time_spread_fom = value;
     spread_fom_missing_warned = false;
   } else {
     WaveformAnalyzerBase::SetS(param, value);
   }
+  CheckConfig();
 }
 
 void WaveformAnalysisNPEEstimation::SetD(std::string param, double value) {
@@ -68,18 +77,16 @@ void WaveformAnalysisNPEEstimation::SetD(std::string param, double value) {
   } else if (param == "spe_charge_width") {
     spe_charge_width = value;
   } else if (param == "pe_time_spread") {
-    if (value < 0.0) {
-      RAT::Log::Die("WaveformAnalysisNPEEstimation: pe_time_spread must not be negative.");
-    }
     pe_time_spread = value;
   } else {
     WaveformAnalyzerBase::SetD(param, value);
   }
+  CheckConfig();
 }
 
 void WaveformAnalysisNPEEstimation::SetI(std::string param, int value) {
   if (param == "max_pes") {
-    max_pes = static_cast<size_t>(value);
+    SetMaxPEs(value);
   } else if (param == "spe_charge_from_pmtcharge") {
     spe_charge_from_pmtcharge = (value != 0);
   } else {
@@ -132,14 +139,11 @@ void WaveformAnalysisNPEEstimation::DoAnalysis(DS::DigitPMT* digitpmt, const std
   if (spe_charge_from_pmtcharge) {
     spe = SPEForModel(run->GetPMTInfo()->GetModelNameByID(digitpmt->GetID()));
   }
-  // Same per-channel calibration the seed analyzers apply to their charges
-  double gain_calibration = run->GetChannelStatus()->GetChargeScaleByPMTID(digitpmt->GetID());
-  const double calibrated_spe_charge = spe.first * gain_calibration;
-
   const std::vector<Double_t>& seed_times = seed->getTimes();
   const std::vector<Double_t>& seed_charges = seed->getCharges();
   // The seed times have the cable offset subtracted already, and AddPE() subtracts it again.
   const double time_offset = seed->getTimeOffset();
+  const double trace_end = (digitWfm.size() - 1) * fTimeStep;
 
   // A seed without the figure of merit falls back to pe_time_spread.
   bool spread_from_fom = !pe_time_spread_fom.empty() && !seed_times.empty();
@@ -163,7 +167,8 @@ void WaveformAnalysisNPEEstimation::DoAnalysis(DS::DigitPMT* digitpmt, const std
     double pulse_charge = seed_charges[i];
     while (j < seed_times.size() && seed_times[j] == seed_times[i]) pulse_charge += seed_charges[j++];
     if (seed_times[i] != WaveformUtil::INVALID) {
-      size_t npe = EstimateNPE(pulse_charge, calibrated_spe_charge, spe.second, max_pes);
+      // The seed charges are gain calibrated, so a single PE is the same charge on every channel.
+      size_t npe = EstimateNPE(pulse_charge, spe.first, spe.second, max_pes);
       double spread = pe_time_spread;
       if (spread_from_fom) {
         // Pulses the seed analyzer could not measure carry an invalid figure of merit.
@@ -172,10 +177,10 @@ void WaveformAnalysisNPEEstimation::DoAnalysis(DS::DigitPMT* digitpmt, const std
       }
       for (size_t ipe = 0; ipe < npe; ++ipe) {
         // The pulse time is the charge-weighted center of its PEs, so they are spread around it
-        // rather than all placed on it.
+        // rather than all placed on it, though never beyond the ends of the waveform.
         double time = seed_times[i] + time_offset;
         if (npe > 1 && spread > 0.0) {
-          time += ROOT::Math::normal_quantile((ipe + 0.5) / npe, spread);
+          time = std::clamp(time + ROOT::Math::normal_quantile((ipe + 0.5) / npe, spread), 0.0, trace_end);
         }
         fit_result->AddPE(time, pulse_charge / npe, {{"estimated_npe", static_cast<double>(npe)}});
       }

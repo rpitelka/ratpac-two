@@ -16,7 +16,7 @@
 /// 1. Reads the seed PE times and charges. Repeated times, from an analyzer that already split a
 ///    pulse into integer PEs, are summed back into one pulse
 /// 2. Estimates the number of PEs in each pulse from its charge, with a gaussian single-PE
-///    charge PDF centered on spe_charge scaled by the channel's charge_scale calibration. With
+///    charge PDF centered on spe_charge; the seed charges are gain calibrated already. With
 ///    spe_charge_from_pmtcharge, its mean and width are those of the PMTCHARGE distribution of the
 ///    channel's PMT model instead
 /// 3. Emits that many PEs sharing the pulse charge, at the pulse time, or with pe_time_spread at
@@ -72,7 +72,7 @@ class WaveformAnalysisNPEEstimation : public WaveformAnalyzerBase {
   std::string output_name;    ///< Name the result is stored under
   bool seed_missing_warned;   ///< Whether the missing seed result has already been reported
 
-  double spe_charge;               ///< Mean single-PE charge (pC), before the per-channel charge_scale
+  double spe_charge;               ///< Mean single-PE charge (pC), gain calibrated like the seed charges
   double spe_charge_width;         ///< Width of the single-PE charge distribution (pC)
   bool spe_charge_from_pmtcharge;  ///< Take the single-PE charge mean and width per PMT model from PMTCHARGE
   size_t max_pes;                  ///< Upper limit for the number of PEs in one pulse
@@ -85,8 +85,11 @@ class WaveformAnalysisNPEEstimation : public WaveformAnalyzerBase {
 
   void DoAnalysis(DS::DigitPMT *digitpmt, const std::vector<UShort_t> &digitWfm) override;
 
-  /// Die unless the result read and the result written are different
-  void CheckNames() const;
+  /// Die unless the configuration is usable: the result read and the result written must differ
+  void CheckConfig() const;
+
+  /// Set max_pes, which must be at least 1
+  void SetMaxPEs(int value);
 
   /// Single-PE charge mean and width (pC) of a PMT model's PMTCHARGE distribution, cached
   std::pair<double, double> SPEForModel(const std::string &model_name);

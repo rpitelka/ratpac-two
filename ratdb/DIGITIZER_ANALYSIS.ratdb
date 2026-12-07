@@ -223,7 +223,7 @@
 // Name the result is stored under. Must differ from seed_analyzer.
 "output_name": "NPEEstimation",
 
-// Single-PE charge distribution, in pC. The mean is scaled per channel by the charge_scale calibration.
+// Single-PE charge distribution, in pC, gain calibrated like the charges of the seed analyzer.
 // It should be the mean over all single PEs: isolated single PEs, cut by the seed analyzer's
 // threshold, are biased high.
 "spe_charge": 1.6,
