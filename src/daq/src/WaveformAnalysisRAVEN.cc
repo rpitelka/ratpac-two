@@ -338,7 +338,7 @@ void WaveformAnalysisRAVEN::DoAnalysis(DS::DigitPMT* digitpmt, const std::vector
     RAT::Log::Die("WaveformAnalysisRAVEN: Pedestal is invalid! Did you run WaveformPrep first?");
   }
 
-  // Get per-PMT gain calibration for consistent charge calculation (same as LucyDDM)
+  // Per-PMT gain calibration: the channel's single PE charge relative to vpe_charge (same as LucyDDM)
   double gain_calibration = DS::RunStore::GetCurrentRun()->GetChannelStatus()->GetChargeScaleByPMTID(digitpmt->GetID());
 
   const std::vector<double>& profile = GetTemplateProfile(digitpmt->GetID());
@@ -648,7 +648,8 @@ void WaveformAnalysisRAVEN::ProcessThresholdRegion(const std::vector<double>& pr
     return;
   }
 
-  // Build this region's dictionary submatrix from this PMT's template profile
+  // Build this region's dictionary submatrix from this PMT's template profile, scaled to the
+  // channel's single PE charge so that the weights are in PEs whatever the channel's gain
   TMatrixD W_region(region_length, dict_cols);
   W_region.Zero();
 
@@ -659,7 +660,7 @@ void WaveformAnalysisRAVEN::ProcessThresholdRegion(const std::vector<double>& pr
     // Entry (row, col) is the profile at lag global_row * upsample - (dict_start + col)
     const int lag_index = global_row * upsample_factor + profile_offset - dict_start;
     for (int col = 0; col < dict_cols; ++col) {
-      W_region(row, col) = profile[lag_index - col];
+      W_region(row, col) = gain_calibration * profile[lag_index - col];
     }
   }
 
@@ -676,7 +677,7 @@ void WaveformAnalysisRAVEN::ProcessThresholdRegion(const std::vector<double>& pr
   TVectorD region_weights = Thresholded_rsNNLS(W_region, region_vec, weight_threshold, chi2ndf, iterations_ran);
 
   // Extract PEs from significant weights
-  ExtractPhotoelectrons(region_weights, dict_start, dict_cols, chi2ndf, iterations_ran, fit_result, gain_calibration);
+  ExtractPhotoelectrons(region_weights, dict_start, dict_cols, chi2ndf, iterations_ran, fit_result);
 }
 
 std::vector<std::pair<double, double>> WaveformAnalysisRAVEN::MergeNearbyWeights(const TVectorD& region_weights,
@@ -733,22 +734,18 @@ std::vector<std::pair<double, double>> WaveformAnalysisRAVEN::MergeNearbyWeights
 
 void WaveformAnalysisRAVEN::ExtractPhotoelectrons(const TVectorD& region_weights, int dict_start, int dict_cols,
                                                   double chi2ndf, int iterations_ran,
-                                                  DS::WaveformAnalysisResult* fit_result, double gain_calibration) {
+                                                  DS::WaveformAnalysisResult* fit_result) {
   // Merge nearby weights to prevent PE overcounting from weight splitting
   std::vector<std::pair<double, double>> merged_weights =
       MergeNearbyWeights(region_weights, dict_start, dict_cols, weight_merge_window);
 
   // Extract PEs from merged weights
   for (const auto& [delay, weight] : merged_weights) {
-    // Charge calculation: apply gain calibration
-    double pe_charge = weight * vpe_charge * gain_calibration;  // Charge in pC
+    // The weights are gain calibrated, so the charge is too: a single PE is vpe_charge on every channel
+    double pe_charge = weight * vpe_charge;  // Charge in pC
 
     // Estimate number of PEs using likelihood method
-    // Use calibrated vpe_charge so expected charge per PE matches the scale of pe_charge
-    double calibrated_vpe_charge = vpe_charge * gain_calibration;
-    size_t npe = npe_estimate
-                     ? EstimateNPE(pe_charge, calibrated_vpe_charge, npe_estimate_charge_width, npe_estimate_max_pes)
-                     : 1;
+    size_t npe = npe_estimate ? EstimateNPE(pe_charge, vpe_charge, npe_estimate_charge_width, npe_estimate_max_pes) : 1;
 
     // Add each estimated PE with divided charge
     for (size_t ipe = 0; ipe < npe; ++ipe) {

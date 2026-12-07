@@ -158,7 +158,7 @@ class WaveformAnalysisRAVEN : public WaveformAnalyzerBase {
 
   /// Extract photoelectrons from significant weights in the region
   void ExtractPhotoelectrons(const TVectorD &region_weights, int dict_start, int dict_cols, double chi2ndf,
-                             int iterations_ran, DS::WaveformAnalysisResult *fit_result, double gain_calibration);
+                             int iterations_ran, DS::WaveformAnalysisResult *fit_result);
 
   /// Merge nearby weights within a time window to prevent PE overcounting
   /// Returns vector of (time, merged_weight) pairs
